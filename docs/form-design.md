@@ -223,7 +223,7 @@ jetdb gives a property the ID of Access 2002 and later from a table of each type
 
 Known prop_id values are displayed by name; unknown ones are shown in `0xXXXX` numeric format. A name is given to values of one kind: text values by the first table below, number and Yes/No values, with a Yes/No stored without a value (`NotDefault`), by the second, and bytes and GUIDs by the third. An ID whose value is of another kind belongs to another property in that place and is shown by number. For example, 0x0068 is OnKeyDown on a form, but holds a color on a label, which has no key events.
 
-Each name is the SaveAsText key, and the only one, that holds every value of the ID in the forms and reports of `Sports.accdb` (ruddj/SportsAdmin), of `testdata/V2007/controlPropertyTestV2007.accdb` and `propertyIdTestV2007.accdb`, and of their Access 2000 versions in `testdata/V2000/`; a Yes/No without a value is held by a key that SaveAsText writes as `NotDefault` in each block that has it. Only IDs up to 0x01C4 are named: Access for Microsoft 365 writes the IDs above, such as those of the anchors and the layout, one higher than the Access that made `Sports.accdb`.
+Each name is the SaveAsText key, and the only one, that holds every value of the ID in the forms and reports of `Sports.accdb` (ruddj/SportsAdmin), of `testdata/V2007/controlPropertyTestV2007.accdb` and `propertyIdTestV2007.accdb`, and of their Access 2000 versions in `testdata/V2000/`; a Yes/No without a value is held by a key that SaveAsText writes as `NotDefault` in each block that has it. Only IDs up to 0x01C4 are named, and OnPaint: Access for Microsoft 365 writes the IDs above, such as those of the anchors and the layout, one higher than the Access that made `Sports.accdb`. The ID of OnPaint is that of Access for Microsoft 365, and no text is known under it in files of other versions.
 
 The purposes are the first sentence of the page of each property in Microsoft's Office VBA reference for Access ([MicrosoftDocs/VBA-Docs](https://github.com/MicrosoftDocs/VBA-Docs), CC BY 4.0), from the page of a form, a report or a control. A key that the reference does not describe is marked so.
 
@@ -326,6 +326,7 @@ Names of text values:
 | 0x01B9 | OnMouseWheel | Not in Microsoft's VBA reference; a key of SaveAsText. |
 | 0x01BA | OnViewChange | Not in Microsoft's VBA reference; a key of SaveAsText. |
 | 0x01BB | OnDataChange | Not in Microsoft's VBA reference; a key of SaveAsText. |
+| 0x023A | OnPaint | Sets or returns the value of the On Paint box in the Properties window of a form or report. |
 
 Names of number and Yes/No values:
 

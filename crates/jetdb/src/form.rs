@@ -289,7 +289,10 @@ pub fn read_form_type_info_in(
 ///
 /// Each name is the SaveAsText key, and the only one, that holds every value
 /// of the ID in the forms and reports of Sports.accdb (ruddj/SportsAdmin) and
-/// of the databases made by testdata/form-generators, in both formats.
+/// of the databases made by testdata/form-generators, in both formats. Of the
+/// IDs above 0x01C4, which depend on the version of Access (see
+/// [`number_prop_id_name`]), only 0x023A is named, as Access for Microsoft 365
+/// writes it: no other version is known to hold a text under it.
 pub fn prop_id_name(prop_id: u16) -> Option<&'static str> {
     name_in(TEXT_NAMES, prop_id)
 }
@@ -391,6 +394,7 @@ const TEXT_NAMES: &[(u16, &str)] = &[
     (0x01B9, "OnMouseWheel"),
     (0x01BA, "OnViewChange"),
     (0x01BB, "OnDataChange"),
+    (0x023A, "OnPaint"),
 ];
 
 /// Return the known name of the property `prop_id` whose value is a number or
@@ -1820,6 +1824,7 @@ pub(crate) mod tests {
             assert_eq!(agreement.shared(), Vec::<String>::new());
         }
         assert_eq!(low.misnamed(), Vec::<String>::new());
+        assert!(by_version[1].holds(0x023A, "OnPaint"));
         // Access for Microsoft 365 writes what the SaveAsText output of
         // Sports.accdb does not, under the keys left out for it.
         for (id, key) in SPORTS_UNWRITTEN {
@@ -2127,6 +2132,7 @@ pub(crate) mod tests {
         assert_eq!(prop_id_name(0x001B), Some("ControlSource"));
         assert_eq!(prop_id_name(0x00F5), Some("Filter"));
         assert_eq!(prop_id_name(0x0014), Some("Name"));
+        assert_eq!(prop_id_name(0x023A), Some("OnPaint"));
     }
 
     #[test]
