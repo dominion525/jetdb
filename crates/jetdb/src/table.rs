@@ -318,19 +318,10 @@ fn read_indexes(
     text_encoding: TextEncoding,
 ) -> Result<Vec<IndexDef>, FileError> {
     // 3f. Index column definitions
-    let mut idx_col_defs = parse_index_column_defs(cursor, header.num_real_idxs, format)?;
+    let idx_col_defs = parse_index_column_defs(cursor, header.num_real_idxs, format)?;
 
     // 3g. Logical index definitions
     let logical_indexes = parse_logical_indexes(cursor, header.num_idxs, format)?;
-
-    // Adjust idx_col_defs length based on actual non-FK count in section [6].
-    let non_fk_count = logical_indexes
-        .iter()
-        .filter(|li| li.index_type != crate::format::index_type::FOREIGN_KEY)
-        .count();
-    if non_fk_count != idx_col_defs.len() {
-        idx_col_defs.truncate(non_fk_count);
-    }
 
     // 3h. Index names
     let idx_names = read_names(cursor, header.num_idxs as usize, text_encoding)?;
@@ -1353,6 +1344,88 @@ mod tests {
         let mut cursor = TdefCursor::new(&buf, 0);
         let result = read_names(&mut cursor, 1, TextEncoding::Jet3 { code_page: 1252 });
         assert!(result.is_err());
+    }
+
+    use crate::format::JET4;
+
+    /// An entry of section [5] in Jet4, of an ascending index on `col_num`.
+    fn jet4_physical_index(col_num: u16, flags: u8, first_page: u32) -> Vec<u8> {
+        let mut entry = vec![0; JET4.idx_col_skip_before];
+        entry.extend(col_num.to_le_bytes());
+        entry.push(0x01);
+        for _ in 1..MAX_INDEX_COLUMNS {
+            entry.extend([0xFF, 0xFF, 0x00]);
+        }
+        entry.extend([0; 4]); // usage map reference
+        entry.extend(first_page.to_le_bytes());
+        entry.extend(vec![0; JET4.idx_col_skip_before_flags]);
+        entry.push(flags);
+        entry.extend(vec![0; JET4.idx_col_skip_after_flags]);
+        assert_eq!(entry.len(), JET4.idx_col_block_size);
+        entry
+    }
+
+    /// An entry of section [6] in Jet4, of the index whose columns are the
+    /// entry `col_entry` of section [5].
+    fn jet4_logical_index(index_num: u16, col_entry: u32, index_type: u8) -> Vec<u8> {
+        let mut entry = vec![0; JET4.idx_info_block_size];
+        entry[4..6].copy_from_slice(&index_num.to_le_bytes());
+        entry[8..12].copy_from_slice(&col_entry.to_le_bytes());
+        entry[JET4.idx_info_type_offset] = index_type;
+        entry
+    }
+
+    #[test]
+    fn index_after_foreign_keys_keeps_its_columns() {
+        // A table made with two foreign keys and then given a unique index
+        // and a primary key: the foreign keys have entries in section [5] too,
+        // so the entries of the others are past the number of the others.
+        use crate::format::index_type::{FOREIGN_KEY, ORDINARY, PRIMARY};
+        let physical = [(1, 0x00, 11), (2, 0x00, 12), (4, 0x01, 13), (0, 0x09, 14)];
+        let logical = [
+            ("fkP", 0, FOREIGN_KEY),
+            ("fkQ", 1, FOREIGN_KEY),
+            ("iM", 2, ORDINARY),
+            ("pkK", 3, PRIMARY),
+        ];
+        let mut buf = Vec::new();
+        for (col_num, flags, first_page) in physical {
+            buf.extend(jet4_physical_index(col_num, flags, first_page));
+        }
+        for (_, entry, index_type) in logical {
+            buf.extend(jet4_logical_index(entry as u16, entry, index_type));
+        }
+        for (name, ..) in logical {
+            buf.extend((name.len() as u16 * 2).to_le_bytes());
+            buf.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+        }
+        let header = TdefHeader {
+            num_rows: 0,
+            num_var_cols: 0,
+            num_cols: 0,
+            num_idxs: 4,
+            num_real_idxs: 4,
+            owned_pages_row: 0,
+        };
+
+        let mut cursor = TdefCursor::new(&buf, 0);
+        let indexes = read_indexes(&mut cursor, &header, &JET4, TextEncoding::Unicode).unwrap();
+        let read: Vec<_> = indexes
+            .iter()
+            .map(|idx| {
+                let columns: Vec<u16> = idx.columns.iter().map(|c| c.col_num).collect();
+                (idx.name.as_str(), columns, idx.flags, idx.first_data_page)
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("fkP", vec![], 0, 0),
+                ("fkQ", vec![], 0, 0),
+                ("iM", vec![4], 0x01, 13),
+                ("pkK", vec![0], 0x09, 14),
+            ]
+        );
     }
 
     #[test]
