@@ -439,6 +439,30 @@ fn to_optional_quoted(full_expr: &str, is_identifier: bool) -> String {
     }
 }
 
+/// Quote the name of a parameter as Access shows it: each part of a name such
+/// as `Forms!Main Form!ID`, split on '.' and '!' outside brackets, unless it
+/// has its brackets already. Access keeps the brackets of a name in some
+/// files, and leaves them out in others.
+fn to_quoted_parameter(name: &str) -> String {
+    let mut quoted = String::with_capacity(name.len() + 2);
+    let mut in_brackets = false;
+    let mut start = 0;
+    for (i, c) in name.char_indices() {
+        match c {
+            '[' => in_brackets = true,
+            ']' => in_brackets = false,
+            '.' | '!' if !in_brackets => {
+                quoted.push_str(&to_optional_quoted(&name[start..i], false));
+                quoted.push(c);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    quoted.push_str(&to_optional_quoted(&name[start..], false));
+    quoted
+}
+
 fn to_alias(alias: Option<&str>) -> String {
     match alias {
         Some(a) => format!(" AS {}", to_optional_quoted(a, false)),
@@ -482,7 +506,7 @@ fn format_parameters(rows: &[QueryRow]) -> String {
             let name1 = r.name1.as_deref()?;
             let flag = r.flag?;
             let type_name = param_type_name(flag)?;
-            let mut s = format!("{name1} {type_name}");
+            let mut s = format!("{} {type_name}", to_quoted_parameter(name1));
             // TEXT type with extra size
             if flag == 10 {
                 if let Some(extra) = r.extra {
@@ -1490,7 +1514,7 @@ mod tests {
         let q = find_query(&queries, "UpdateQuery");
         let sql = query_to_sql(q);
         assert!(
-            sql.contains("PARAMETERS User Name Text;"),
+            sql.contains("PARAMETERS [User Name] Text;"),
             "should contain PARAMETERS: {sql}"
         );
         assert!(
@@ -1766,6 +1790,30 @@ mod tests {
     }
 
     // -- format_parameters tests ----------------------------------------------
+
+    #[test]
+    fn parameter_names_are_quoted_as_access_shows_them() {
+        // Each name as stored, and as Access shows it.
+        for (stored, shown) in [
+            ("pid", "pid"),
+            ("User_Name", "User_Name"),
+            ("User Name", "[User Name]"),
+            ("What Now?", "[What Now?]"),
+            ("[User Name]", "[User Name]"),
+            ("[pid]", "[pid]"),
+            ("Forms!G!d", "Forms!G!d"),
+            ("Fo!Ma n!x", "Fo![Ma n]!x"),
+            ("[F o]!A b", "[F o]![A b]"),
+            (
+                "[Forms]![Main Form]![txt Id]",
+                "[Forms]![Main Form]![txt Id]",
+            ),
+            ("[a.b]", "[a.b]"),
+            ("[a!b]", "[a!b]"),
+        ] {
+            assert_eq!(to_quoted_parameter(stored), shown, "{stored}");
+        }
+    }
 
     #[test]
     fn format_parameters_text_with_size() {
