@@ -708,16 +708,22 @@ fn build_from_tables(rows: &[QueryRow]) -> Vec<String> {
 }
 
 /// The source of a table row: the table, in its database when it is in
-/// another, with its alias, known by the alias or else by its name.
+/// another, or a subquery, with its alias, known by the alias or else by its
+/// name. The expression is the path of the database when the row names a
+/// table, and the SQL of the subquery when it does not.
 fn table_source(trow: &QueryRow) -> TableSource {
-    let mut expr = String::new();
-    if let Some(ref e) = trow.expression {
-        expr.push_str(&to_quoted_expr(e));
-        expr.push('.');
-    }
-    if let Some(ref n1) = trow.name1 {
-        expr.push_str(&to_optional_quoted(n1, true));
-    }
+    let mut expr = match (trow.expression.as_deref(), trow.name1.as_deref()) {
+        (Some(path), Some(table)) => {
+            format!(
+                "{}.{}",
+                to_quoted_expr(path),
+                to_optional_quoted(table, true)
+            )
+        }
+        (Some(subquery), None) => format!("({})", subquery.trim()),
+        (None, Some(table)) => to_optional_quoted(table, true),
+        (None, None) => String::new(),
+    };
     if let Some(ref n2) = trow.name2 {
         expr.push_str(&to_alias(Some(n2)));
     }
@@ -2063,6 +2069,75 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert!(result[0].contains("[C:\\path\\to\\db.mdb]"));
         assert!(result[0].contains("Table1"));
+    }
+
+    fn table_row(expression: Option<&str>, name1: Option<&str>, name2: Option<&str>) -> QueryRow {
+        QueryRow {
+            attribute: ATTR_TABLE,
+            expression: expression.map(str::to_string),
+            name1: name1.map(str::to_string),
+            name2: name2.map(str::to_string),
+            flag: None,
+            extra: None,
+        }
+    }
+
+    #[test]
+    fn build_from_tables_with_subquery() {
+        let rows = [table_row(
+            Some("SELECT ID, [My Col] FROM T1\r\n"),
+            None,
+            Some("my x"),
+        )];
+        assert_eq!(
+            build_from_tables(&rows),
+            ["(SELECT ID, [My Col] FROM T1) AS [my x]"]
+        );
+    }
+
+    #[test]
+    fn build_from_tables_joins_subquery_by_its_alias() {
+        let rows = [
+            table_row(None, Some("T1"), None),
+            table_row(
+                Some("SELECT ID, Sum(N) AS Tot FROM T2 GROUP BY ID"),
+                None,
+                Some("s"),
+            ),
+            QueryRow {
+                attribute: ATTR_JOIN,
+                expression: Some("T1.ID = s.ID".to_string()),
+                name1: Some("T1".to_string()),
+                name2: Some("s".to_string()),
+                flag: Some(2),
+                extra: None,
+            },
+        ];
+        assert_eq!(
+            build_from_tables(&rows),
+            ["T1 LEFT JOIN (SELECT ID, Sum(N) AS Tot FROM T2 GROUP BY ID) AS s ON T1.ID = s.ID"]
+        );
+    }
+
+    /// The embedded queries of this file, which [`read_queries`] leaves out,
+    /// have subqueries that Access wrote.
+    #[test]
+    fn build_from_tables_with_subquery_of_a_real_file() {
+        let path = skip_if_missing!("V2007/odbcLinkerTestV2007.accdb");
+        let mut reader = PageReader::open(&path).unwrap();
+        let catalog = read_catalog(&mut reader).unwrap();
+        let entry = catalog.iter().find(|e| e.name == "MSysQueries").unwrap();
+        let tdef = table::read_table_def(&mut reader, "MSysQueries", entry.table_page).unwrap();
+        let result = data::read_table_rows(&mut reader, &tdef).unwrap();
+        let ci = resolve_query_columns(&tdef.columns).unwrap();
+        let sources: Vec<String> = group_query_rows(&result.rows, &ci)
+            .into_values()
+            .flat_map(|raw| build_from_tables(&raw.into_iter().map(|r| r.row).collect::<Vec<_>>()))
+            .collect();
+        let expected = "(SELECT [Ordrar-Felkoder].ID, [Ordrar-Felkoder].[ID (parent)], \
+                        [Ordrar-Felkoder].Datum, [Ordrar-Felkoder].Felkod, \
+                        [Ordrar-Felkoder].Handläggare FROM [Ordrar-Felkoder]) AS Ordrar";
+        assert!(sources.iter().any(|s| s == expected), "{sources:#?}");
     }
 
     #[test]

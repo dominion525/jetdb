@@ -36,6 +36,16 @@ Saved query definitions are stored in the `MSysQueries` system table. Each query
 | 11 | ATTR_ORDERBY | ORDER BY clause | - |
 | 255 | (Terminator) | Query terminator marker | - |
 
+### ATTR_TABLE Rows
+
+| Source | Name1 | Name2 | Expression |
+|--------|-------|-------|------------|
+| Table or query | Its name | Alias, if any | - |
+| Table in another database | Its name | Alias, if any | Path of the database |
+| Subquery | - | Alias | SQL of the subquery, without parentheses |
+
+DAO of the ACE engine (16.0) shows a subquery as `(SELECT ...) AS alias`, and DAO 3.6 of Jet 4 as `[SELECT ...]. AS alias`, though the rows are the same. jetdb writes the parentheses for every version. Subqueries elsewhere, such as in a WHERE clause or a column, are part of the text of that expression.
+
 ## QueryType Values (Flag of ATTR_TYPE)
 
 | Value | Constant Name | Access Query Type |
