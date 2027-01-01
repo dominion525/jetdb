@@ -223,7 +223,7 @@ jetdb は、種類ごとの表（608 組）で、プロパティに Access 2002 
 
 判明済みの prop_id は名前で表示し、未知のものは `0xXXXX` 形式で数値表示する。名前は値の種類ごとに付ける。文字列の値には下の 1 つ目の表の名前を、数値とはい/いいえの値（値を持たないはい/いいえ、`NotDefault` を含む）には 2 つ目の表の名前を、バイト列と GUID には 3 つ目の表の名前を付ける。値がそれ以外の種類の ID は、その場所では別のプロパティなので数値で表示する。たとえば 0x0068 は、フォームでは OnKeyDown だが、キー操作のイベントを持たないラベルでは色を持つ。
 
-名前は、`Sports.accdb`（ruddj/SportsAdmin）、`testdata/V2007/controlPropertyTestV2007.accdb` と `propertyIdTestV2007.accdb`、その Access 2000 形式版（`testdata/V2000/`）のフォームとレポートで、その ID のすべての値を持つ SaveAsText の項目がそれ 1 つだけのものである。値を持たないはい/いいえは、それを持つどのブロックでも、SaveAsText が `NotDefault` と書く項目で決める。名前は 0x01C4 までの ID にだけ付ける。Microsoft 365 の Access は、Anchor やレイアウトのものなど、それより大きい ID を、`Sports.accdb` を作った Access より 1 つ大きく書くため。
+名前は、`Sports.accdb`（ruddj/SportsAdmin）、`testdata/V2007/controlPropertyTestV2007.accdb` と `propertyIdTestV2007.accdb`、その Access 2000 形式版（`testdata/V2000/`）のフォームとレポートで、その ID のすべての値を持つ SaveAsText の項目がそれ 1 つだけのものである。値を持たないはい/いいえは、それを持つどのブロックでも、SaveAsText が `NotDefault` と書く項目で決める。名前は 0x01C4 までの ID と OnPaint にだけ付ける。Microsoft 365 の Access は、Anchor やレイアウトのものなど、それより大きい ID を、`Sports.accdb` を作った Access より 1 つ大きく書くため。OnPaint の ID は Microsoft 365 の Access のもので、ほかのバージョンのファイルで、この ID がテキストを持つ例は知られていない。
 
 用途は、Microsoft の Access の Office VBA リファレンスの日本語版の、フォーム・レポート・コントロールのいずれかのプロパティのページから取った。プロパティ ウィンドウでの日本語の名前がページにあるものはその名前を、無いものはページの最初の文を書く。英語版は [MicrosoftDocs/VBA-Docs](https://github.com/MicrosoftDocs/VBA-Docs)（CC BY 4.0）にある。リファレンスに説明の無い項目は、そう書く。
 
@@ -326,6 +326,7 @@ jetdb は、種類ごとの表（608 組）で、プロパティに Access 2002 
 | 0x01B9 | OnMouseWheel | Microsoft の VBA のリファレンスに無い。SaveAsText の項目名。 |
 | 0x01BA | OnViewChange | Microsoft の VBA のリファレンスに無い。SaveAsText の項目名。 |
 | 0x01BB | OnDataChange | Microsoft の VBA のリファレンスに無い。SaveAsText の項目名。 |
+| 0x023A | OnPaint | ペイント時 |
 
 数値とはい/いいえの値の名前:
 
