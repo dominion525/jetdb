@@ -502,23 +502,26 @@ fn format_parameters(rows: &[QueryRow]) -> String {
 // ---------------------------------------------------------------------------
 
 fn get_select_type(rows: &[QueryRow]) -> String {
+    let mut modifier = String::new();
     if has_flag(rows, DISTINCT) {
-        return "DISTINCT".to_string();
-    }
-    if has_flag(rows, DISTINCT_ROW) {
-        return "DISTINCTROW".to_string();
+        modifier.push_str("DISTINCT");
+    } else if has_flag(rows, DISTINCT_ROW) {
+        modifier.push_str("DISTINCTROW");
     }
     if has_flag(rows, TOP) {
         let n = flag_row(rows)
             .and_then(|r| r.name1.as_deref())
             .unwrap_or("");
-        let mut s = format!("TOP {n}");
-        if has_flag(rows, PERCENT) {
-            s.push_str(" PERCENT");
+        if !modifier.is_empty() {
+            modifier.push(' ');
         }
-        return s;
+        modifier.push_str("TOP ");
+        modifier.push_str(n);
+        if has_flag(rows, PERCENT) {
+            modifier.push_str(" PERCENT");
+        }
     }
-    String::new()
+    modifier
 }
 
 // ---------------------------------------------------------------------------
@@ -1737,6 +1740,32 @@ mod tests {
             extra: None,
         }];
         assert_eq!(get_select_type(&rows), "TOP 10");
+    }
+
+    #[test]
+    fn get_select_type_keeps_top_when_distinct_or_distinctrow_is_set() {
+        for (flags, expected) in [
+            (DISTINCT | TOP, "DISTINCT TOP 5"),
+            (DISTINCT_ROW | TOP, "DISTINCTROW TOP 5"),
+            (DISTINCT | TOP | PERCENT, "DISTINCT TOP 5 PERCENT"),
+            (DISTINCT_ROW | TOP | PERCENT, "DISTINCTROW TOP 5 PERCENT"),
+        ] {
+            // Arrange
+            let rows = [QueryRow {
+                attribute: ATTR_FLAG,
+                expression: None,
+                name1: Some("5".to_string()),
+                name2: None,
+                flag: Some(flags),
+                extra: None,
+            }];
+
+            // Act
+            let modifier = get_select_type(&rows);
+
+            // Assert
+            assert_eq!(modifier, expected);
+        }
     }
 
     #[test]
