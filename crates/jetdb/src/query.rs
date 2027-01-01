@@ -439,12 +439,113 @@ fn to_optional_quoted(full_expr: &str, is_identifier: bool) -> String {
     }
 }
 
-/// Quote the name of a parameter as Access shows it: each part of a name such
-/// as `Forms!Main Form!ID`, split on '.' and '!' outside brackets, unless it
-/// has its brackets already. Access keeps the brackets of a name in some
-/// files, and leaves them out in others.
+/// The words Access does not take as the whole name of a parameter without
+/// brackets, sorted: those of its reserved words, and of the names of types,
+/// with which the ACE engine (16.0) rejects `PARAMETERS <word> Long`. As a part
+/// of a name such as `Forms!Date` it takes them.
+const RESERVED_PARAMETER_NAMES: [&str; 86] = [
+    "ALL",
+    "ALPHANUMERIC",
+    "AS",
+    "ASC",
+    "BIGINT",
+    "BINARY",
+    "BIT",
+    "BY",
+    "BYTE",
+    "CHAR",
+    "CURRENCY",
+    "DATABASE",
+    "DATE",
+    "DATETIME",
+    "DATETIME2",
+    "DELETE",
+    "DESC",
+    "DISTINCT",
+    "DISTINCTROW",
+    "DOUBLE",
+    "FLOAT",
+    "FLOAT4",
+    "FLOAT8",
+    "FROM",
+    "GENERAL",
+    "GROUP",
+    "GUID",
+    "HAVING",
+    "IEEEDOUBLE",
+    "IEEESINGLE",
+    "IN",
+    "INNER",
+    "INSERT",
+    "INT",
+    "INTEGER",
+    "INTEGER1",
+    "INTEGER2",
+    "INTEGER4",
+    "INTO",
+    "JOIN",
+    "LEFT",
+    "LEVEL",
+    "LOGICAL",
+    "LOGICAL1",
+    "LONG",
+    "LONGBINARY",
+    "LONGCHAR",
+    "LONGTEXT",
+    "MONEY",
+    "NOTE",
+    "NUMBER",
+    "NUMERIC",
+    "ON",
+    "OPTION",
+    "ORDER",
+    "OUTER",
+    "OWNERACCESS",
+    "PARAMETERS",
+    "PERCENT",
+    "PIVOT",
+    "PROCEDURE",
+    "REAL",
+    "RIGHT",
+    "SELECT",
+    "SET",
+    "SHORT",
+    "SINGLE",
+    "SMALLINT",
+    "STRING",
+    "TABLE",
+    "TABLEID",
+    "TEXT",
+    "TIME",
+    "TIMESTAMP",
+    "TOP",
+    "TRANSFORM",
+    "UNION",
+    "UNIQUE",
+    "UPDATE",
+    "VALUE",
+    "VALUES",
+    "VARBINARY",
+    "VARCHAR",
+    "WHERE",
+    "WITH",
+    "YESNO",
+];
+
+fn is_reserved_parameter_name(name: &str) -> bool {
+    RESERVED_PARAMETER_NAMES
+        .binary_search(&name.to_ascii_uppercase().as_str())
+        .is_ok()
+}
+
+/// Quote the name of a parameter where Access needs it: each part of a name
+/// such as `Forms!Main Form!ID`, split on '.' and '!' outside brackets, unless
+/// it has its brackets already. A name with nothing on one side of a '.' or
+/// '!', such as `Enter value!`, is not made of parts and is quoted whole, as is
+/// a reserved word. Access keeps the brackets of a name in some files, and
+/// leaves them out in others.
 fn to_quoted_parameter(name: &str) -> String {
-    let mut quoted = String::with_capacity(name.len() + 2);
+    let mut parts = Vec::new();
     let mut in_brackets = false;
     let mut start = 0;
     for (i, c) in name.char_indices() {
@@ -452,14 +553,23 @@ fn to_quoted_parameter(name: &str) -> String {
             '[' => in_brackets = true,
             ']' => in_brackets = false,
             '.' | '!' if !in_brackets => {
-                quoted.push_str(&to_optional_quoted(&name[start..i], false));
-                quoted.push(c);
+                parts.push((&name[start..i], Some(c)));
                 start = i + 1;
             }
             _ => {}
         }
     }
-    quoted.push_str(&to_optional_quoted(&name[start..], false));
+    parts.push((&name[start..], None));
+
+    let has_empty_part = parts.iter().any(|(part, _)| part.is_empty());
+    if (has_empty_part && !name.contains('[')) || is_reserved_parameter_name(name) {
+        return to_quoted_expr(name);
+    }
+    let mut quoted = String::with_capacity(name.len() + 2);
+    for (part, separator) in parts {
+        quoted.push_str(&to_optional_quoted(part, false));
+        quoted.extend(separator);
+    }
     quoted
 }
 
@@ -1792,8 +1902,13 @@ mod tests {
     // -- format_parameters tests ----------------------------------------------
 
     #[test]
-    fn parameter_names_are_quoted_as_access_shows_them() {
-        // Each name as stored, and as Access shows it.
+    fn reserved_parameter_names_are_sorted() {
+        assert!(RESERVED_PARAMETER_NAMES.is_sorted());
+    }
+
+    #[test]
+    fn parameter_names_are_quoted_where_access_needs_it() {
+        // Each name as stored, and as jetdb writes it, which Access takes.
         for (stored, shown) in [
             ("pid", "pid"),
             ("User_Name", "User_Name"),
@@ -1810,6 +1925,15 @@ mod tests {
             ),
             ("[a.b]", "[a.b]"),
             ("[a!b]", "[a!b]"),
+            ("Enter value!", "[Enter value!]"),
+            ("Enter!", "[Enter!]"),
+            ("a!b!", "[a!b!]"),
+            ("a..b", "[a..b]"),
+            ("SELECT", "[SELECT]"),
+            ("Date", "[Date]"),
+            ("[Date]", "[Date]"),
+            ("DateFrom", "DateFrom"),
+            ("Forms!G!Date", "Forms!G!Date"),
         ] {
             assert_eq!(to_quoted_parameter(stored), shown, "{stored}");
         }
