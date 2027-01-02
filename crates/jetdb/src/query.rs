@@ -402,7 +402,13 @@ fn having_expr(rows: &[QueryRow]) -> Option<&str> {
 // Identifier quoting
 // ---------------------------------------------------------------------------
 
+/// Whether Access needs brackets around `s` as the name or alias of a table or
+/// column: when it has special characters or is a reserved word.
 fn needs_quoting(s: &str) -> bool {
+    has_special_chars(s) || is_reserved_word(s)
+}
+
+fn has_special_chars(s: &str) -> bool {
     s.chars().any(|c| !c.is_ascii_alphanumeric() && c != '_')
 }
 
@@ -437,6 +443,149 @@ fn to_optional_quoted(full_expr: &str, is_identifier: bool) -> String {
     } else {
         full_expr.to_string()
     }
+}
+
+/// The words Access does not take without brackets as the name or alias of a
+/// table or column, or as the whole name of a parameter, sorted: those of its
+/// reserved words, and of the names of types, with which the ACE engine (16.0)
+/// rejects `SELECT a AS <word> FROM T`, `SELECT a FROM T AS <word>`,
+/// `SELECT 1 FROM <word>` and `PARAMETERS <word> Long`. As a part of the name of
+/// a parameter such as `Forms!Date` it takes them.
+const RESERVED_WORDS: [&str; 86] = [
+    "ALL",
+    "ALPHANUMERIC",
+    "AS",
+    "ASC",
+    "BIGINT",
+    "BINARY",
+    "BIT",
+    "BY",
+    "BYTE",
+    "CHAR",
+    "CURRENCY",
+    "DATABASE",
+    "DATE",
+    "DATETIME",
+    "DATETIME2",
+    "DELETE",
+    "DESC",
+    "DISTINCT",
+    "DISTINCTROW",
+    "DOUBLE",
+    "FLOAT",
+    "FLOAT4",
+    "FLOAT8",
+    "FROM",
+    "GENERAL",
+    "GROUP",
+    "GUID",
+    "HAVING",
+    "IEEEDOUBLE",
+    "IEEESINGLE",
+    "IN",
+    "INNER",
+    "INSERT",
+    "INT",
+    "INTEGER",
+    "INTEGER1",
+    "INTEGER2",
+    "INTEGER4",
+    "INTO",
+    "JOIN",
+    "LEFT",
+    "LEVEL",
+    "LOGICAL",
+    "LOGICAL1",
+    "LONG",
+    "LONGBINARY",
+    "LONGCHAR",
+    "LONGTEXT",
+    "MONEY",
+    "NOTE",
+    "NUMBER",
+    "NUMERIC",
+    "ON",
+    "OPTION",
+    "ORDER",
+    "OUTER",
+    "OWNERACCESS",
+    "PARAMETERS",
+    "PERCENT",
+    "PIVOT",
+    "PROCEDURE",
+    "REAL",
+    "RIGHT",
+    "SELECT",
+    "SET",
+    "SHORT",
+    "SINGLE",
+    "SMALLINT",
+    "STRING",
+    "TABLE",
+    "TABLEID",
+    "TEXT",
+    "TIME",
+    "TIMESTAMP",
+    "TOP",
+    "TRANSFORM",
+    "UNION",
+    "UNIQUE",
+    "UPDATE",
+    "VALUE",
+    "VALUES",
+    "VARBINARY",
+    "VARCHAR",
+    "WHERE",
+    "WITH",
+    "YESNO",
+];
+
+fn is_reserved_word(name: &str) -> bool {
+    RESERVED_WORDS
+        .binary_search(&name.to_ascii_uppercase().as_str())
+        .is_ok()
+}
+
+/// Quote the name of a parameter where Access needs it: each part of a name
+/// such as `Forms!Main Form!ID`, split on '.' and '!' outside brackets, unless
+/// it has its brackets already. A name with nothing on one side of a '.' or
+/// '!', such as `Enter value!`, is not made of parts and is quoted whole, as is
+/// a reserved word. Access keeps the brackets of a name in some files, and
+/// leaves them out in others.
+fn to_quoted_parameter(name: &str) -> String {
+    let mut parts = Vec::new();
+    let mut in_brackets = false;
+    let mut start = 0;
+    let mut chars = name.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '[' => in_brackets = true,
+            // "]]" in brackets is a ']' of the name, not the end of them
+            ']' if in_brackets && chars.next_if(|&(_, next)| next == ']').is_some() => {}
+            ']' => in_brackets = false,
+            '.' | '!' if !in_brackets => {
+                parts.push((&name[start..i], Some(c)));
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push((&name[start..], None));
+
+    let has_empty_part = parts.iter().any(|(part, _)| part.is_empty());
+    if (has_empty_part && !name.contains('[')) || is_reserved_word(name) {
+        return to_quoted_expr(name);
+    }
+    let mut quoted = String::with_capacity(name.len() + 2);
+    for (part, separator) in parts {
+        if has_special_chars(part) {
+            quoted.push_str(&to_quoted_expr(part));
+        } else {
+            quoted.push_str(part);
+        }
+        quoted.extend(separator);
+    }
+    quoted
 }
 
 fn to_alias(alias: Option<&str>) -> String {
@@ -482,7 +631,7 @@ fn format_parameters(rows: &[QueryRow]) -> String {
             let name1 = r.name1.as_deref()?;
             let flag = r.flag?;
             let type_name = param_type_name(flag)?;
-            let mut s = format!("{name1} {type_name}");
+            let mut s = format!("{} {type_name}", to_quoted_parameter(name1));
             // TEXT type with extra size
             if flag == 10 {
                 if let Some(extra) = r.extra {
@@ -1490,7 +1639,7 @@ mod tests {
         let q = find_query(&queries, "UpdateQuery");
         let sql = query_to_sql(q);
         assert!(
-            sql.contains("PARAMETERS User Name Text;"),
+            sql.contains("PARAMETERS [User Name] Text;"),
             "should contain PARAMETERS: {sql}"
         );
         assert!(
@@ -1766,6 +1915,56 @@ mod tests {
     }
 
     // -- format_parameters tests ----------------------------------------------
+
+    #[test]
+    fn reserved_words_are_sorted() {
+        assert!(RESERVED_WORDS.is_sorted());
+    }
+
+    #[test]
+    fn parameter_names_are_quoted_where_access_needs_it() {
+        // Each name as stored, and as jetdb writes it, which Access takes.
+        for (stored, shown) in [
+            ("pid", "pid"),
+            ("User_Name", "User_Name"),
+            ("User Name", "[User Name]"),
+            ("What Now?", "[What Now?]"),
+            ("[User Name]", "[User Name]"),
+            ("[pid]", "[pid]"),
+            ("Forms!G!d", "Forms!G!d"),
+            ("Fo!Ma n!x", "Fo![Ma n]!x"),
+            ("[F o]!A b", "[F o]![A b]"),
+            (
+                "[Forms]![Main Form]![txt Id]",
+                "[Forms]![Main Form]![txt Id]",
+            ),
+            ("[a.b]", "[a.b]"),
+            ("[a!b]", "[a!b]"),
+            ("Enter value!", "[Enter value!]"),
+            ("Enter!", "[Enter!]"),
+            ("a!b!", "[a!b!]"),
+            ("a..b", "[a..b]"),
+            ("SELECT", "[SELECT]"),
+            ("Date", "[Date]"),
+            ("[Date]", "[Date]"),
+            ("DateFrom", "DateFrom"),
+            ("Forms!G!Date", "Forms!G!Date"),
+        ] {
+            assert_eq!(to_quoted_parameter(stored), shown, "{stored}");
+        }
+    }
+
+    #[test]
+    fn escaped_brackets_do_not_end_a_parameter_part() {
+        for (stored, shown) in [
+            ("[a]]b.c]", "[a]]b.c]"),
+            ("[a]]b!c]", "[a]]b!c]"),
+            ("[a]]].b c", "[a]]].[b c]"),
+            ("[a]]]!b c", "[a]]]![b c]"),
+        ] {
+            assert_eq!(to_quoted_parameter(stored), shown, "{stored}");
+        }
+    }
 
     #[test]
     fn format_parameters_text_with_size() {
@@ -2170,6 +2369,47 @@ mod tests {
         assert!(!needs_quoting("Table1"));
         assert!(needs_quoting("My Table"));
         assert!(needs_quoting("col-1"));
+    }
+
+    #[test]
+    fn needs_quoting_reserved_words() {
+        for word in ["From", "IN", "Percent", "select"] {
+            assert!(needs_quoting(word), "{word}");
+        }
+        for name in ["FromDate", "Selected", "Name", "Count"] {
+            assert!(!needs_quoting(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn reserved_aliases_are_quoted() {
+        let row =
+            |attribute, expression: Option<&str>, name1: &str, name2: Option<&str>| QueryRow {
+                attribute,
+                expression: expression.map(str::to_string),
+                name1: Some(name1.to_string()),
+                name2: name2.map(str::to_string),
+                flag: None,
+                extra: None,
+            };
+        let rows = vec![
+            row(ATTR_COLUMN, Some("[select].a"), "From", None),
+            row(ATTR_COLUMN, Some("[select].b"), "[IN]", None),
+            row(ATTR_TABLE, None, "T", Some("select")),
+            row(ATTR_TABLE, None, "Order", None),
+        ];
+        let mut sql = String::new();
+        sql_select(&mut sql, &rows);
+        assert_eq!(
+            sql,
+            "SELECT [select].a AS [From], [select].b AS [IN]\nFROM T AS [select], [Order]"
+        );
+    }
+
+    #[test]
+    fn reserved_parts_of_identifiers_are_quoted() {
+        assert_eq!(to_optional_quoted("Order.Date", true), "[Order].[Date]");
+        assert_eq!(to_optional_quoted("T.[Date]", true), "T.[Date]");
     }
 
     // -- sql_select with no columns and no tables ---------------------------
